@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VAM-AI</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#0b0e14;color:#fff;
+ font-family:Arial,sans-serif;height:100vh;
+ display:flex;flex-direction:column
+}
+header{
+ padding:15px;background:#121722;
+ border-bottom:1px solid #252d3b;
+ display:flex;align-items:center;gap:12px;
+ justify-content:space-between
+}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{background:#6658e8;border-radius:12px;padding:12px;font-weight:bold}
+header h2{margin:0;font-size:20px}
+header small{color:#8b95a8}
+button{
+ background:#6658e8;color:white;border:0;
+ border-radius:10px;padding:12px 16px;font-size:15px;
+ cursor:pointer
+}
+button:disabled{opacity:.5}
+#messages{
+ flex:1;overflow-y:auto;padding:18px;
+ display:flex;flex-direction:column;gap:14px
+}
+.msg{
+ padding:13px 16px;border-radius:15px;
+ max-width:88%;line-height:1.6;
+ white-space:pre-wrap;overflow-wrap:anywhere
+}
+.user{background:#5144c9;align-self:flex-start}
+.bot{background:#1b2432;align-self:flex-end}
+footer{
+ padding:12px;background:#121722;
+ display:flex;gap:9px
+}
+input[type=text]{
+ flex:1;min-width:0;background:#202938;
+ border:1px solid #303b4e;border-radius:12px;
+ padding:14px;color:white;font-size:16px
+}
+#filesPanel{
+ display:none;position:absolute;inset:75px 0 0;
+ z-index:5;background:#0b0e14;padding:20px;
+ overflow-y:auto
+}
+.panelHead{display:flex;justify-content:space-between;align-items:center}
+.panelHead h3{margin:0}
+.uploadBox{
+ margin:20px 0;padding:20px;background:#151d2a;
+ border:1px dashed #6658e8;border-radius:14px
+}
+input[type=file]{width:100%;margin:12px 0;color:#ccc}
+.file{
+ background:#1b2432;border-radius:12px;
+ padding:14px;margin:10px 0;
+ display:flex;align-items:center;gap:12px;
+ overflow-wrap:anywhere
+}
+.fileIcon{font-size:25px}
+.fileInfo{flex:1;min-width:0}
+.fileInfo strong{display:block;overflow-wrap:anywhere}
+.fileInfo small{color:#8b95a8}
+#notice{color:#aeb8c9;margin-top:10px;font-size:14px}
+.empty{color:#8b95a8;text-align:center;padding:25px}
+</style>
+</head>
+<body>
+
+<header>
+ <div class="brand">
+  <div class="logo">V</div>
+  <div>
+   <h2>VAM-AI</h2>
+   <small>Powered by OpenManus</small>
+  </div>
+ </div>
+ <button onclick="openFiles()">📁 ملفاتي</button>
+</header>
+
+<main id="messages">
+ <div class="msg bot">أهلاً بيك في VAM-AI 👋
+#
+ جاهز لتنفيذ المهام اللي تطلبها مني.</div>
+</main>
+
+<footer>
+ <input type="text" id="message" placeholder="اكتب رسالتك هنا..." autocomplete="off">
+ <button id="send" onclick="sendMessage()">إرسال</button>
+</footer>
+
+<section id="filesPanel">
+ <div class="panelHead">
+  <h3>📁 مكتبة ملفات PDF</h3>
+  <button onclick="closeFiles()">رجوع للشات</button>
+ </div>
+
+ <div class="uploadBox">
+  <strong>رفع ملف PDF جديد</strong>
+  <input type="file" id="pdfFile" accept="application/pdf,.pdf">
+  <button id="uploadBtn" onclick="uploadPDF()">رفع الملف</button>
+  <div id="notice"></div>
+ </div>
+
+ <h3>الملفات المحفوظة</h3>
+ <div id="fileList"><div class="empty">جاري تحميل الملفات...</div></div>
+ <button onclick="loadFiles()">تحديث القائمة</button>
+</section>
+
+<script>
+const input=document.getElementById("message");
+const messages=document.getElementById("messages");
+const send=document.getElementById("send");
+
+function addMessage(text,type){
+ const div=document.createElement("div");
+ div.className="msg "+type;
+ div.textContent=text;
+ messages.appendChild(div);
+ messages.scrollTop=messages.scrollHeight;
+}
+
+
+async function sendMessage(){
+ const message=input.value.trim();
+ if(!message)return;
+
+ send.disabled=true;
+
+ try{
+  let document_id=null;
+
+  const useFile=window.confirm(
+   "هل تريد استخدام ملف PDF في هذه المهمة؟"
+  );
+
+  if(useFile){
+   const docsResponse=await fetch("/api/documents");
+   if(!docsResponse.ok)throw new Error("تعذر تحميل قائمة الملفات");
+
+   const docs=await docsResponse.json();
+
+   if(!docs.length){
+    alert("لا توجد ملفات PDF محفوظة. يمكنك متابعة المهمة بدون ملف.");
+   }else{
+    const options=docs.map(
+     (file,index)=>(index+1)+". "+file.filename+" (ID: "+file.id+")"
+    ).join("\\n");
+
+    const choice=window.prompt(
+     "اكتب رقم الملف الذي تريد استخدامه:\\n\\n"+options
+    );
+
+    if(choice===null){
+     return;
+    }
+
+    const index=Number(choice)-1;
+
+    if(!Number.isInteger(index)||index<0||index>=docs.length){
+     alert("رقم الملف غير صحيح. حاول مرة أخرى.");
+     return;
+    }
+
+    document_id=docs[index].id;
+   }
+  }
+
+  addMessage(message,"user");
+  if(document_id!==null){
+   addMessage("📄 تم اختيار ملف للمهمة.","user");
+  }
+
+  input.value="";
+
+  const waiting=document.createElement("div");
+  waiting.className="msg bot";
+  waiting.textContent="جاري تنفيذ المهمة...";
+  messages.appendChild(waiting);
+
+  try{
+   const response=await fetch("/api/chat",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({message,document_id})
+   });
+
+   const data=await response.json();
+   waiting.remove();
+
+   if(!response.ok)throw new Error(data.detail||"حدث خطأ");
+
+   addMessage(data.reply,"bot");
+  }catch(error){
+   waiting.remove();
+   addMessage("حصل خطأ: "+error.message,"bot");
+  }
+
+ }catch(error){
+  addMessage("حصل خطأ: "+error.message,"bot");
+ }finally{
+  send.disabled=false;
+  input.focus();
+ }
+}
+
+input.addEventListener("keydown",e=>{
+ if(e.key==="Enter")sendMessage();
+});
+
+function openFiles(){
+ document.getElementById("filesPanel").style.display="block";
+ loadFiles();
+}
+function closeFiles(){
+ document.getElementById("filesPanel").style.display="none";
+}
+
+async function loadFiles(){
+ const list=document.getElementById("fileList");
+ list.textContent="جاري تحميل الملفات...";
+ try{
+  const response=await fetch("/api/documents");
+  if(!response.ok)throw new Error("تعذر تحميل الملفات");
+  const files=await response.json();
+  list.replaceChildren();
+
+  if(!files.length){
+   list.innerHTML='<div class="empty">لا توجد ملفات محفوظة حتى الآن</div>';
+   return;
+  }
+
+  files.forEach(file=>{
+   const item=document.createElement("div");
+   item.className="file";
+
+   const icon=document.createElement("div");
+   icon.className="fileIcon";
+   icon.textContent="📄";
+
+   const info=document.createElement("div");
+   info.className="fileInfo";
+
+   const name=document.createElement("strong");
+   name.textContent=file.filename;
+
+   const date=document.createElement("small");
+   date.textContent="رقم الملف: "+file.id+" | "+file.created_at;
+
+   info.append(name,date);
+   item.append(icon,info);
+   list.appendChild(item);
+  });
+ }catch(error){
+  list.textContent="خطأ: "+error.message;
+ }
+}
+
+async function uploadPDF(){
+ const picker=document.getElementById("pdfFile");
+ const notice=document.getElementById("notice");
+ const button=document.getElementById("uploadBtn");
+ const file=picker.files[0];
+
+ if(!file){
+  notice.textContent="اختار ملف PDF الأول.";
+  return;
+ }
+
+ if(file.type!=="application/pdf"&&!file.name.toLowerCase().endsWith(".pdf")){
+  notice.textContent="من فضلك اختار ملف PDF فقط.";
+  return;
+ }
+
+ const formData=new FormData();
+ formData.append("file",file);
+ button.disabled=true;
+ notice.textContent="جاري رفع الملف...";
+
+ try{
+  const response=await fetch("/api/documents",{
+   method:"POST",
+   body:formData
+  });
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.detail||"فشل رفع الملف");
+
+  notice.textContent="تم رفع الملف بنجاح ✅";
+  picker.value="";
+  await loadFiles();
+ }catch(error){
+  notice.textContent="خطأ: "+error.message;
+ }finally{
+  button.disabled=false;
+ }
+}
+</script>
+</body>
+</html>
