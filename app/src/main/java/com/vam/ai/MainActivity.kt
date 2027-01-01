@@ -118,8 +118,6 @@ private suspend fun sendChatMessage(message: String): String =
         }
     }
 
-@Composable
-
 data class VAMTool(
     val id: Int,
     val name: String,
@@ -183,6 +181,7 @@ private suspend fun removeTool(id: Int) = withContext(Dispatchers.IO) {
     }
 }
 
+@Composable
 fun VAMApp() {
     var darkMode by remember { mutableStateOf(false) }
     var remoteConfig by remember { mutableStateOf<RemoteConfig?>(null) }
