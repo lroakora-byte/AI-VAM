@@ -3,6 +3,7 @@ package com.vam.ai
 import android.os.Bundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -88,6 +89,35 @@ private suspend fun loadRemoteConfig(): RemoteConfig? =
         }
     }
 
+
+private suspend fun sendChatMessage(message: String): String =
+    withContext(Dispatchers.IO) {
+        val connection = URL("http://127.0.0.1:8000/api/chat")
+            .openConnection() as HttpURLConnection
+        connection.connectTimeout = 15000
+        connection.readTimeout = 120000
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        try {
+            val body = JSONObject().put("message", message).toString()
+            connection.outputStream.use {
+                it.write(body.toByteArray(Charsets.UTF_8))
+            }
+            val success = connection.responseCode in 200..299
+            val stream = if (success) connection.inputStream else connection.errorStream
+            val result = stream.bufferedReader().use { it.readText() }
+            val json = JSONObject(result)
+            if (success) {
+                json.getString("reply")
+            } else {
+                throw Exception(json.optString("detail", "حدث خطأ في السيرفر"))
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 @Composable
 fun VAMApp() {
     var darkMode by remember { mutableStateOf(false) }
@@ -95,6 +125,8 @@ fun VAMApp() {
     LaunchedEffect(Unit) { remoteConfig = loadRemoteConfig() }
     var screen by remember { mutableStateOf("الرئيسية") }
     var message by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val messages = remember {
         mutableStateListOf(
             ChatMessage("أهلاً بك في VAM AI. كيف يمكنني مساعدتك؟", false)
@@ -154,11 +186,23 @@ fun VAMApp() {
                     "المحادثة" -> ChatScreen(
                         surface, textColor, muted, messages, message,
                         onMessageChange = { message = it },
+                        sending = sending,
                         onSend = {
-                            if (message.isNotBlank()) {
-                                messages.add(ChatMessage(message.trim(), true))
-                                messages.add(ChatMessage("تم استلام رسالتك. سيتم تفعيل الاتصال بالخادم في المرحلة القادمة.", false))
+                            val outgoing = message.trim()
+                            if (outgoing.isNotEmpty() && !sending) {
+                                messages.add(ChatMessage(outgoing, true))
                                 message = ""
+                                sending = true
+                                scope.launch {
+                                    try {
+                                        val reply = sendChatMessage(outgoing)
+                                        messages.add(ChatMessage(reply, false))
+                                    } catch (e: Exception) {
+                                        messages.add(ChatMessage("تعذر الاتصال: ${e.message ?: "خطأ غير معروف"}", false))
+                                    } finally {
+                                        sending = false
+                                    }
+                                }
                             }
                         }
                     )
@@ -343,7 +387,8 @@ fun ChatScreen(
     messages: List<ChatMessage>,
     message: String,
     onMessageChange: (String) -> Unit,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    sending: Boolean
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("المحادثة", color = textColor, fontSize = 23.sp, fontWeight = FontWeight.Bold)
@@ -355,6 +400,7 @@ fun ChatScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(messages) { item ->
+
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = if (item.isUser) Arrangement.End else Arrangement.Start
@@ -377,6 +423,11 @@ fun ChatScreen(
                     }
                 }
             }
+            if (sending) {
+                item {
+                    Text("VAM AI بيفكر...", color = muted, fontSize = 13.sp)
+                }
+            }
         }
 
         Row(
@@ -395,6 +446,7 @@ fun ChatScreen(
             )
             Button(
                 onClick = onSend,
+                enabled = !sending,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = LocalAccent.current),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
