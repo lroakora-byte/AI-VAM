@@ -1,4 +1,5 @@
 import sys
+import json
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
@@ -14,6 +15,21 @@ sys.path.insert(0, "/root/VAM-AI/OpenManus")
 from app.agent.manus import Manus
 
 app = FastAPI(title="VAM-AI")
+
+
+CONFIG_PATH = Path(__file__).resolve().parent / "remote_config.json"
+
+@app.get("/api/config")
+async def get_remote_config():
+    try:
+        with CONFIG_PATH.open("r", encoding="utf-8") as config_file:
+            return json.load(config_file)
+    except Exception as e:
+        print(f"Remote config error: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not load remote configuration"
+        )
 
 class ChatRequest(BaseModel):
     message: str

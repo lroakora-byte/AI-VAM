@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "app_name": "VAM AI",
+  "tagline": "Intelligence, simplified.",
+  "theme": {
+    "light": {
+      "background": "#F3EFE5",
+      "surface": "#FFFFFF",
+      "text": "#172536",
+      "accent": "#3979B9"
+    },
+    "dark": {
+      "background": "#101820",
+      "surface": "#1B2936",
+      "text": "#F3EFE5",
+      "accent": "#3979B9"
+    }
+  },
+  "features": {
+    "chat": true,
+    "tasks": true,
+    "files": true
+  }
+}

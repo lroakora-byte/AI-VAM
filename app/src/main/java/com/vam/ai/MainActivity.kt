@@ -1,6 +1,11 @@
 package com.vam.ai
 
 import android.os.Bundle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.*
@@ -33,12 +38,61 @@ data class ChatMessage(val text: String, val isUser: Boolean)
 private val Cream = Color(0xFFF3EFE5)
 private val Navy = Color(0xFF172536)
 private val Blue = Color(0xFF3979B9)
+private val LocalAccent = staticCompositionLocalOf { Blue }
 private val DarkBg = Color(0xFF101820)
 private val DarkSurface = Color(0xFF1B2936)
+
+
+data class RemoteConfig(
+    val lightBackground: Color,
+    val lightSurface: Color,
+    val lightText: Color,
+    val darkBackground: Color,
+    val darkSurface: Color,
+    val darkText: Color,
+    val accent: Color
+)
+
+private suspend fun loadRemoteConfig(): RemoteConfig? =
+    withContext(Dispatchers.IO) {
+        try {
+            val connection = URL("http://127.0.0.1:8000/api/config")
+                .openConnection() as HttpURLConnection
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.requestMethod = "GET"
+            try {
+                val json = JSONObject(
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                )
+                val theme = json.getJSONObject("theme")
+                val light = theme.getJSONObject("light")
+                val dark = theme.getJSONObject("dark")
+                fun color(value: String) =
+                    Color(android.graphics.Color.parseColor(value))
+                RemoteConfig(
+                    color(light.getString("background")),
+                    color(light.getString("surface")),
+                    color(light.getString("text")),
+                    color(dark.getString("background")),
+                    color(dark.getString("surface")),
+                    color(dark.getString("text")),
+                    color(light.getString("accent"))
+                )
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("VAM-AI", "Remote config failed", e)
+            null
+        }
+    }
 
 @Composable
 fun VAMApp() {
     var darkMode by remember { mutableStateOf(false) }
+    var remoteConfig by remember { mutableStateOf<RemoteConfig?>(null) }
+    LaunchedEffect(Unit) { remoteConfig = loadRemoteConfig() }
     var screen by remember { mutableStateOf("الرئيسية") }
     var message by remember { mutableStateOf("") }
     val messages = remember {
@@ -47,12 +101,14 @@ fun VAMApp() {
         )
     }
 
-    val bg = if (darkMode) DarkBg else Cream
-    val surface = if (darkMode) DarkSurface else Color.White
-    val textColor = if (darkMode) Color(0xFFF3EFE5) else Navy
+    val bg = if (darkMode) remoteConfig?.darkBackground ?: DarkBg else remoteConfig?.lightBackground ?: Cream
+    val surface = if (darkMode) remoteConfig?.darkSurface ?: DarkSurface else remoteConfig?.lightSurface ?: Color.White
+    val textColor = if (darkMode) remoteConfig?.darkText ?: Color(0xFFF3EFE5) else remoteConfig?.lightText ?: Navy
+    val accent = remoteConfig?.accent ?: Blue
     val muted = if (darkMode) Color(0xFF9BAAB8) else Color(0xFF78818A)
 
     MaterialTheme {
+        CompositionLocalProvider(LocalAccent provides accent) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -133,9 +189,9 @@ fun VAMApp() {
                         icon = { Text(symbol, fontSize = 20.sp) },
                         label = { Text(name, fontSize = 10.sp) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Blue,
-                            selectedTextColor = Blue,
-                            indicatorColor = Blue.copy(alpha = 0.13f),
+                            selectedIconColor = LocalAccent.current,
+                            selectedTextColor = LocalAccent.current,
+                            indicatorColor = LocalAccent.current.copy(alpha = 0.13f),
                             unselectedIconColor = muted,
                             unselectedTextColor = muted
                         )
@@ -143,11 +199,13 @@ fun VAMApp() {
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 fun VAMLogo() {
+    val accent = LocalAccent.current
     val rotation by animateFloatAsState(
         targetValue = 360f,
         animationSpec = tween(1100, easing = FastOutSlowInEasing),
@@ -163,7 +221,7 @@ fun VAMLogo() {
                 center.y + kotlin.math.sin(angle).toFloat() * radius
             )
             drawLine(
-                color = if (i % 3 == 0) Blue else Navy,
+                color = if (i % 3 == 0) accent else Navy,
                 start = center,
                 end = end,
                 strokeWidth = 4.dp.toPx(),
@@ -201,7 +259,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("ابدأ محادثة جديدة مع مساعدك الذكي.", color = Color(0xFFD2DCE5), fontSize = 13.sp)
                 Spacer(Modifier.height(18.dp))
-                Surface(color = Blue, shape = RoundedCornerShape(12.dp)) {
+                Surface(color = LocalAccent.current, shape = RoundedCornerShape(12.dp)) {
                     Text("ابدأ الآن  →", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp), fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -266,7 +324,7 @@ fun ActionRow(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }
     ) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(icon, color = Blue, fontSize = 23.sp)
+            Text(icon, color = LocalAccent.current, fontSize = 23.sp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -302,7 +360,7 @@ fun ChatScreen(
                     horizontalArrangement = if (item.isUser) Arrangement.End else Arrangement.Start
                 ) {
                     Surface(
-                        color = if (item.isUser) Blue else surface,
+                        color = if (item.isUser) LocalAccent.current else surface,
                         shape = RoundedCornerShape(
                             topStart = 17.dp, topEnd = 17.dp,
                             bottomStart = if (item.isUser) 17.dp else 4.dp,
@@ -338,7 +396,7 @@ fun ChatScreen(
             Button(
                 onClick = onSend,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Blue),
+                colors = ButtonDefaults.buttonColors(containerColor = LocalAccent.current),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
             ) { Text("إرسال") }
         }
@@ -379,13 +437,13 @@ fun SettingsScreen(
         Spacer(Modifier.height(22.dp))
         Surface(color = surface, shape = RoundedCornerShape(17.dp), modifier = Modifier.fillMaxWidth().clickable { onToggleTheme() }) {
             Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (darkMode) "☀" else "☾", color = Blue, fontSize = 22.sp)
+                Text(if (darkMode) "☀" else "☾", color = LocalAccent.current, fontSize = 22.sp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("مظهر التطبيق", color = textColor, fontWeight = FontWeight.SemiBold)
                     Text(if (darkMode) "الوضع الداكن" else "الوضع الفاتح", color = muted, fontSize = 11.sp)
                 }
-                Text("تغيير", color = Blue, fontSize = 12.sp)
+                Text("تغيير", color = LocalAccent.current, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -413,7 +471,7 @@ fun EmptyState(
             Modifier.fillMaxWidth().padding(vertical = 38.dp, horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(icon, color = Blue, fontSize = 38.sp)
+            Text(icon, color = LocalAccent.current, fontSize = 38.sp)
             Spacer(Modifier.height(12.dp))
             Text(title, color = textColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(6.dp))
