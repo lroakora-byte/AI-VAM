@@ -119,6 +119,70 @@ private suspend fun sendChatMessage(message: String): String =
     }
 
 @Composable
+
+data class VAMTool(
+    val id: Int,
+    val name: String,
+    val description: String,
+    val type: String,
+    val enabled: Boolean
+)
+
+private suspend fun loadTools(): List<VAMTool> = withContext(Dispatchers.IO) {
+    val connection = URL("http://127.0.0.1:8000/api/tools")
+        .openConnection() as HttpURLConnection
+    connection.connectTimeout = 10000
+    connection.readTimeout = 10000
+    try {
+        val response = connection.inputStream.bufferedReader().use { it.readText() }
+        val array = org.json.JSONArray(response)
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            VAMTool(
+                item.getInt("id"),
+                item.optString("name"),
+                item.optString("description"),
+                item.optString("tool_type"),
+                item.optBoolean("enabled")
+            )
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private suspend fun changeToolState(id: Int, enabled: Boolean) =
+    withContext(Dispatchers.IO) {
+        val connection = URL("http://127.0.0.1:8000/api/tools/$id")
+            .openConnection() as HttpURLConnection
+        connection.requestMethod = "PATCH"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        try {
+            connection.outputStream.use {
+                it.write(JSONObject().put("enabled", enabled).toString().toByteArray())
+            }
+            if (connection.responseCode !in 200..299) {
+                throw Exception("فشل تحديث حالة الأداة")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+private suspend fun removeTool(id: Int) = withContext(Dispatchers.IO) {
+    val connection = URL("http://127.0.0.1:8000/api/tools/$id")
+        .openConnection() as HttpURLConnection
+    connection.requestMethod = "DELETE"
+    try {
+        if (connection.responseCode !in 200..299) {
+            throw Exception("فشل حذف الأداة")
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
 fun VAMApp() {
     var darkMode by remember { mutableStateOf(false) }
     var remoteConfig by remember { mutableStateOf<RemoteConfig?>(null) }
@@ -208,6 +272,7 @@ fun VAMApp() {
                     )
                     "المهام" -> TasksScreen(surface, textColor, muted)
                     "الملفات" -> FilesScreen(surface, textColor, muted)
+                    "الأدوات" -> ToolStoreScreen(surface, textColor, muted)
                     else -> SettingsScreen(surface, textColor, muted, darkMode) {
                         darkMode = !darkMode
                     }
@@ -224,6 +289,7 @@ fun VAMApp() {
                     Triple("المحادثة", "✦", "chat"),
                     Triple("المهام", "▤", "tasks"),
                     Triple("الملفات", "▧", "files"),
+                    Triple("الأدوات", "⚒", "tools"),
                     Triple("الإعدادات", "⚙", "settings")
                 )
                 tabs.forEach { (name, symbol, key) ->
@@ -415,7 +481,7 @@ fun ChatScreen(
                         modifier = Modifier.widthIn(max = 310.dp)
                     ) {
                         Text(
-                            item.text,
+                            item.text.replace("**", "").replace(Regex("\\n{3,}"), "\n\n"),
                             color = if (item.isUser) Color.White else textColor,
                             modifier = Modifier.padding(15.dp),
                             fontSize = 14.sp
@@ -462,6 +528,206 @@ fun TasksScreen(surface: Color, textColor: Color, muted: Color) {
         Text("تابع تقدم أعمالك", color = muted, fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
         EmptyState("▤", "لا توجد مهام حتى الآن", "المهام التي تبدأها ستظهر هنا.", surface, textColor, muted)
+    }
+}
+
+
+private suspend fun createTool(name: String, baseUrl: String) =
+    withContext(Dispatchers.IO) {
+        val connection = URL("http://127.0.0.1:8000/api/tools")
+            .openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        try {
+            val body = JSONObject()
+                .put("name", name)
+                .put("description", "Custom API")
+                .put("tool_type", "api")
+                .put("config", JSONObject().put("base_url", baseUrl))
+            connection.outputStream.use {
+                it.write(body.toString().toByteArray())
+            }
+            if (connection.responseCode !in 200..299) {
+                throw Exception("فشل إضافة الأداة: ${connection.responseCode}")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+@Composable
+fun ToolStoreScreen(
+    surface: Color,
+    textColor: Color,
+    muted: Color
+) {
+    var tools by remember { mutableStateOf<List<VAMTool>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var showAdd by remember { mutableStateOf(false) }
+    var toolName by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun refreshTools() {
+        loading = true
+        error = ""
+        try {
+            tools = loadTools()
+        } catch (e: Exception) {
+            error = e.message ?: "تعذر تحميل الأدوات"
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshTools()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(surface)
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("متجر الأدوات", color = textColor, fontSize = 22.sp,
+                fontWeight = FontWeight.Bold)
+            Row {
+                TextButton(onClick = { scope.launch { refreshTools() } }) {
+                    Text("تحديث")
+                }
+                TextButton(onClick = { showAdd = true }) {
+                    Text("＋ إضافة")
+                }
+            }
+        }
+
+        if (loading) {
+            CircularProgressIndicator()
+        }
+
+        if (error.isNotEmpty()) {
+            Text(error, color = Color.Red)
+        }
+
+        if (!loading && tools.isEmpty() && error.isEmpty()) {
+            Text("لا توجد أدوات مضافة حاليًا", color = muted)
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(tools, key = { it.id }) { tool ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = surface)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tool.name, color = textColor,
+                                    fontWeight = FontWeight.Bold)
+                                Text(tool.description, color = muted,
+                                    fontSize = 12.sp)
+                                Text("النوع: ${tool.type}", color = muted,
+                                    fontSize = 12.sp)
+                            }
+                            Switch(
+                                checked = tool.enabled,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        try {
+                                            changeToolState(tool.id, enabled)
+                                            refreshTools()
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "فشل تحديث الأداة"
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    try {
+                                        removeTool(tool.id)
+                                        refreshTools()
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "فشل حذف الأداة"
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("حذف", color = Color.Red)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("إضافة API") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = toolName,
+                        onValueChange = { toolName = it },
+                        label = { Text("اسم الأداة") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("رابط API") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && toolName.isNotBlank() && baseUrl.startsWith("https://"),
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                createTool(toolName.trim(), baseUrl.trim())
+                                toolName = ""
+                                baseUrl = ""
+                                showAdd = false
+                                refreshTools()
+                            } catch (e: Exception) {
+                                error = e.message ?: "فشل إضافة الأداة"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (busy) "جاري الإضافة..." else "إضافة")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdd = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 }
 

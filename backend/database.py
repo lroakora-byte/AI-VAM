@@ -92,6 +92,19 @@ class Outreach(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime)
     replied_at: Mapped[datetime | None] = mapped_column(DateTime)
 
+
+class Tool(Base):
+    __tablename__ = "tools"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    tool_type: Mapped[str] = mapped_column(String(30))
+    config_json: Mapped[str | None] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    connection_status: Mapped[str] = mapped_column(String(30), default="not_connected")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
 def init_db():
     Base.metadata.create_all(engine)
     print("VAM AI DATABASE READY")
